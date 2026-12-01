@@ -1,0 +1,21 @@
+#!/opt/TDK_ENV/bin/python3
+import os
+import sys
+
+VENV_PYTHON = "/opt/TDK_ENV/bin/python3"
+
+# Re-exec using the packaged virtualenv so runtime imports resolve from there.
+if os.path.exists(VENV_PYTHON) and os.path.realpath(sys.executable) != os.path.realpath(VENV_PYTHON):
+    os.execv(VENV_PYTHON, [VENV_PYTHON, __file__, *sys.argv[1:]])
+# Ensure the venv site-packages are always on the path (needed when invoked via sudo)
+_venv_site = '/opt/TDK_ENV/lib/python{}.{}/site-packages'.format(
+    sys.version_info.major, sys.version_info.minor
+)
+if os.path.isdir(_venv_site) and _venv_site not in sys.path:
+    sys.path.insert(0, _venv_site)
+
+from tdk_runner import main
+
+if __name__ == "__main__":
+    sys.exit(main())
+

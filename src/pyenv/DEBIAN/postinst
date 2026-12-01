@@ -1,0 +1,223 @@
+#!/bin/bash
+set -e
+
+# =============================================================================
+# TDK Post-Installation Script
+#
+# Usage:
+#   sudo dpkg -i tdk.deb                        # installs latest tdk-core tag
+#   sudo TDK_VERSION=M149 dpkg -i tdk.deb       # installs a specific version
+#   sudo TDK_VERSION=M148.2 dpkg -i tdk.deb     # installs a hotfix version
+#
+#
+# Files bundled in this .deb (used as fallback if network unavailable):
+#   /opt/cerdex/requirements.txt
+#   /opt/cerdex/tdk_modules.json
+#   /opt/cerdex/suites/*.xml
+#   /opt/cerdex/agents/CERDEX.agent.md
+#
+# Dynamic files fetched at install time from:
+#   tdk-core repo  : https://github.com/rdkcentral/tdk-core.git
+#   cerdex repo    : https://github.com/rdkcentral/CERDEX.git
+# =============================================================================
+
+TDKV_REPO="https://github.com/rdkcentral/tdk-core.git"
+TDK_RUNNER_REPO="https://github.com/rdkcentral/CERDEX.git"
+TDK_RUNNER_RAW_BASE="https://raw.githubusercontent.com/rdkcentral/CERDEX"
+TDK_RUNNER_API_BASE="https://api.github.com/repos/rdkcentral/CERDEX"
+
+TARGET_DIR="/opt/tdkv_repo"
+VENV_DIR="/opt/TDK_ENV"
+MODULES_DIR="/opt/cerdex"
+SUITES_DIR="${MODULES_DIR}/suites"
+AGENTS_DIR="${MODULES_DIR}/agents"
+AGENT_NAME="CERDEX.agent.md"
+AGENT_REMOTE_PATH="agents/${AGENT_NAME}"
+PYTHON_BIN="/usr/bin/python3"
+
+# First available tag in cerdex. Any version lower than this falls back
+# to this tag for requirements/modules/suites.
+TDK_RUNNER_MIN_TAG="TDK_M150"
+TDK_RUNNER_MIN_VERSION="150"
+
+# ─── Helper: extract all TDK_M tags from a remote, sorted by version ─────────
+list_tags() {
+    git ls-remote --tags "$1" 2>/dev/null \
+        | sed -n 's|.*refs/tags/\(TDK_M[0-9][0-9]*\(\.[0-9]*\)*\)$|\1|p' \
+        | sort -V
+}
+
+version_lt() {
+    # Returns success if $1 < $2 using version-aware sorting.
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ] && [ "$1" != "$2" ]
+}
+
+# ─── Step 1: Resolve the TDK tag to install ──────────────────────────────────
+if [ -n "${TDK_VERSION}" ]; then
+    # User supplied e.g. M149, TDK_M149, 149, M148.2 — normalize.
+    VERSION_NUM="${TDK_VERSION#TDK_M}"
+    VERSION_NUM="${VERSION_NUM#M}"
+    TAG="TDK_M${VERSION_NUM}"
+    echo "ℹ️  Using user-specified TDK version: ${TAG}"
+else
+    echo "ℹ️  No version specified — fetching latest tag from tdk-core..."
+    TAG=$(list_tags "$TDKV_REPO" | tail -1)
+    if [ -z "$TAG" ]; then
+        echo "❌ Could not determine latest tdk-core tag. Check your network connection."
+        exit 1
+    fi
+    echo "ℹ️  Latest tag found: ${TAG}"
+fi
+
+# Extract numeric version from TDK tag (e.g. TDK_M148.2 -> 148.2)
+TAG_VERSION="${TAG#TDK_M}"
+
+# ─── Step 2: Resolve the cerdex config-repo tag ────────────────────────
+if version_lt "$TAG_VERSION" "$TDK_RUNNER_MIN_VERSION"; then
+    echo "ℹ️  Version ${TAG} is below ${TDK_RUNNER_MIN_TAG} — using ${TDK_RUNNER_MIN_TAG} from cerdex."
+    TDK_RUNNER_TAG="$TDK_RUNNER_MIN_TAG"
+else
+    # Prefer exact match; fall back to latest tag in cerdex
+    if list_tags "$TDK_RUNNER_REPO" | grep -qx "$TAG"; then
+        TDK_RUNNER_TAG="$TAG"
+    else
+        echo "⚠️  Tag ${TAG} not found in cerdex — using latest available tag..."
+        TDK_RUNNER_TAG=$(list_tags "$TDK_RUNNER_REPO" | tail -1)
+    fi
+fi
+
+if [ -z "$TDK_RUNNER_TAG" ]; then
+    echo "⚠️  Could not resolve a tag from cerdex. Bundled config files will be used."
+    USE_TDK_RUNNER=false
+else
+    echo "ℹ️  Using cerdex tag: ${TDK_RUNNER_TAG}"
+    USE_TDK_RUNNER=true
+fi
+
+# ─── Step 3: Clone tdk-core at the resolved tag ───────────────────────────────
+echo ""
+echo "📦 Cloning tdk-core at tag ${TAG}..."
+if [ -d "$TARGET_DIR" ]; then
+    echo "   Removing existing ${TARGET_DIR}"
+    rm -rf "$TARGET_DIR"
+fi
+git clone --depth 1 --branch "$TAG" "$TDKV_REPO" "$TARGET_DIR"
+chmod -R 777 "$TARGET_DIR"
+echo "$TAG" > "${TARGET_DIR}/.tdk_installed_tag"
+echo "   ✅ tdk-core cloned → ${TARGET_DIR}"
+
+# ─── Step 4: Fetch requirements, module config, and suites ───────────────────
+mkdir -p "$SUITES_DIR"
+
+if [ "$USE_TDK_RUNNER" = true ]; then
+    echo ""
+    echo "📥 Fetching config files from cerdex (${TDK_RUNNER_TAG})..."
+
+    # requirements.txt
+    if curl -fsSL "${TDK_RUNNER_RAW_BASE}/${TDK_RUNNER_TAG}/requirements.txt" \
+            -o "${MODULES_DIR}/requirements.txt"; then
+        echo "   ✅ requirements.txt"
+    else
+        echo "   ⚠️  Could not fetch requirements.txt — using bundled version."
+    fi
+
+    # tdk_modules.json
+    if curl -fsSL "${TDK_RUNNER_RAW_BASE}/${TDK_RUNNER_TAG}/tdk_modules.json" \
+            -o "${MODULES_DIR}/tdk_modules.json"; then
+        echo "   ✅ tdk_modules.json"
+    else
+        echo "   ⚠️  Could not fetch tdk_modules.json — using bundled version."
+    fi
+
+    # suites/*.xml — list via GitHub Contents API, download each file
+    echo "   Fetching test suites..."
+    SUITE_FILES=$(curl -s "${TDK_RUNNER_API_BASE}/contents/suites?ref=${TDK_RUNNER_TAG}" \
+        | grep -oP '"name":\s*"\K[^"]+\.xml' || true)
+
+    if [ -n "$SUITE_FILES" ]; then
+        for suite in $SUITE_FILES; do
+            if curl -fsSL "${TDK_RUNNER_RAW_BASE}/${TDK_RUNNER_TAG}/suites/${suite}" \
+                    -o "${SUITES_DIR}/${suite}"; then
+                echo "   ✅ suites/${suite}"
+            else
+                echo "   ⚠️  Could not fetch suites/${suite}"
+            fi
+        done
+    else
+        echo "   ⚠️  No suites found in cerdex — keeping bundled suites."
+    fi
+fi
+
+# ─── Step 5: Install Python dependencies ─────────────────────────────────────
+echo ""
+echo "🐍 Setting up Python virtual environment..."
+if [ ! -x "$PYTHON_BIN" ]; then
+    echo "❌ python3 is required but not found at ${PYTHON_BIN}."
+    echo "   Install python3 and python3-venv, then retry dpkg -i tdk.deb"
+    exit 1
+fi
+"$PYTHON_BIN" -m venv "$VENV_DIR"
+"$VENV_DIR/bin/pip" install --upgrade pip --quiet
+"$VENV_DIR/bin/pip" install -r "${MODULES_DIR}/requirements.txt"
+
+# Guard against websocket module collision:
+# package "websocket" (0.2.1) shadows websocket-client's module and breaks
+# web_socket_util usage of websocket.enableTrace.
+"$VENV_DIR/bin/pip" uninstall -y websocket >/dev/null 2>&1 || true
+"$VENV_DIR/bin/pip" install --upgrade --force-reinstall websocket-client==0.57.0
+
+# Ensure launch scripts are executable
+chmod 755 /usr/local/bin/tdk /usr/local/bin/tdk_runner.py
+
+# ─── Step 6: Install CERDEX agent in VS Code prompts for invoking user ─────
+echo ""
+echo "🤖 Installing CERDEX Copilot agent..."
+
+AGENT_SRC="${AGENTS_DIR}/${AGENT_NAME}"
+
+# Prefer remote agent from cerdex tag; fallback to bundled agent in .deb.
+if [ "$USE_TDK_RUNNER" = true ]; then
+    echo "   Fetching agent from cerdex (${TDK_RUNNER_TAG})..."
+    if curl -fsSL "${TDK_RUNNER_RAW_BASE}/${TDK_RUNNER_TAG}/${AGENT_REMOTE_PATH}" \
+            -o "${AGENT_SRC}.download"; then
+        mv -f "${AGENT_SRC}.download" "$AGENT_SRC"
+        echo "   ✅ Downloaded: ${AGENT_REMOTE_PATH}"
+    else
+        rm -f "${AGENT_SRC}.download" || true
+        echo "   ⚠️  Could not fetch ${AGENT_REMOTE_PATH} — using bundled agent if available."
+    fi
+fi
+
+if [ -f "$AGENT_SRC" ]; then
+    INSTALL_USER="${SUDO_USER:-}"
+    if [ -n "$INSTALL_USER" ] && id "$INSTALL_USER" >/dev/null 2>&1; then
+        USER_HOME="$(getent passwd "$INSTALL_USER" | cut -d: -f6)"
+
+        install_agent_to_dir() {
+            local target_dir="$1"
+            mkdir -p "$target_dir"
+            cp -f "$AGENT_SRC" "$target_dir/${AGENT_NAME}"
+            chown "$INSTALL_USER:$INSTALL_USER" "$target_dir/${AGENT_NAME}" || true
+            echo "   ✅ Installed: $target_dir/${AGENT_NAME}"
+        }
+
+        # VS Code Remote SSH
+        install_agent_to_dir "$USER_HOME/.vscode-server/data/User/prompts"
+        # Local VS Code
+        install_agent_to_dir "$USER_HOME/.config/Code/User/prompts"
+    else
+        echo "   ℹ️  Could not determine invoking user."
+        echo "   ℹ️  Agent is available at: $AGENT_SRC"
+    fi
+else
+    echo "   ⚠️  Bundled agent file not found: $AGENT_SRC"
+fi
+
+echo ""
+echo "✅ TDK installation complete! (tdk-core: ${TAG}  |  configs: ${TDK_RUNNER_TAG:-bundled})"
+echo ""
+echo "Next steps:"
+echo "  1. Update config files in: /opt/tdkv_repo/framework/fileStore/"
+echo "  2. Run: tdk setup"
+echo "  3. Run: tdk run"
+

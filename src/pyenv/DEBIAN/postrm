@@ -1,0 +1,36 @@
+#!/bin/bash
+set -e
+
+# Debian post-removal script for tdk.
+# Called with one of: remove, purge, upgrade, failed-upgrade, abort-install,
+# abort-upgrade, disappear.
+
+case "$1" in
+    remove|purge)
+        echo "Cleaning TDK runtime artifacts..."
+
+        # Remove installed CERDEX agent prompts from common VS Code locations.
+        # Covers VS Code Remote SSH and local VS Code for root and /home users.
+        for base in /root /home/*; do
+            [ -d "$base" ] || continue
+            rm -f "$base/.vscode-server/data/User/prompts/CERDEX.agent.md" || true
+            rm -f "$base/.config/Code/User/prompts/CERDEX.agent.md" || true
+        done
+
+        # Installed runtime assets
+        rm -rf /opt/tdkv_repo || true
+        rm -rf /opt/TDK_ENV || true
+        rm -rf /opt/cerdex || true
+
+        # Launcher scripts
+        rm -f /usr/local/bin/tdk || true
+        rm -f /usr/local/bin/tdk_runner.py || true
+
+        echo "TDK cleanup complete."
+        ;;
+    *)
+        # No cleanup needed for other dpkg phases.
+        ;;
+esac
+
+exit 0
