@@ -47,14 +47,6 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def _norm_script(name: str) -> str:
-    """Normalise a script name for log matching: drop .py, upper-case."""
-    name = name.strip()
-    if name.lower().endswith(".py"):
-        name = name[:-3]
-    return name.upper()
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -126,15 +118,6 @@ class JobManager:
             return strip_ansi(chunk), fh.tell()
 
     # -- lifecycle ----------------------------------------------------------
-    def active_job_for_device(self, ip: str, port: str) -> dict | None:
-        """Return an active (pending/running) job on the same device, if any."""
-        key = f"{ip}:{port}"
-        with self._lock:
-            for job in self._jobs.values():
-                if job["status"] in {"pending", "running"} and f"{job['ip']}:{job['port']}" == key:
-                    return dict(job)
-        return None
-
     def start_job(self, spec: dict) -> dict:
         """spec: device fields + run selection. Returns the created job.
 
@@ -280,7 +263,7 @@ class JobManager:
             start = _SCRIPT_START_RE.match(clean)
             if start:
                 counters["step_failed"] = False
-                key = _norm_script(start.group(1))
+                key = catalog.norm_script(start.group(1))
                 counters["current"] = next((d for k, d in known if k == key), start.group(1))
                 continue
             if _STEP_FAIL_RE.search(clean):
@@ -290,7 +273,7 @@ class JobManager:
             if done:
                 # Per-script completion line: resolve the verdict now so counts
                 # update as each script finishes, not only at the final table.
-                key = _norm_script(done.group(2))
+                key = catalog.norm_script(done.group(2))
                 matched = next(((k, d) for k, d in known if k == key), None)
                 if not matched or matched[0] in counted:
                     continue
@@ -346,7 +329,7 @@ class JobManager:
                 continue
             for line in text.splitlines():
                 name, sep, status = line.partition(":")
-                if sep and _norm_script(name) == script_norm:
+                if sep and catalog.norm_script(name) == script_norm:
                     return "FAILURE" if "FAIL" in status.upper() else "SUCCESS"
         return None
 
@@ -439,13 +422,13 @@ class JobManager:
             name_idx = next((i for i, h in enumerate(data["headers"])
                              if "name" in h.strip().lower()), None)
             if name_idx is not None:
-                covered.update(_norm_script(r[name_idx]) for r in data["rows"]
+                covered.update(catalog.norm_script(r[name_idx]) for r in data["rows"]
                                if name_idx < len(r))
 
-        pending = [(n, s) for n, s in counters["results"] if _norm_script(n) not in covered]
+        pending = [(n, s) for n, s in counters["results"] if catalog.norm_script(n) not in covered]
         interrupted = counters.get("current") if was_cancelled else None
-        if interrupted and (_norm_script(interrupted) in covered
-                            or any(_norm_script(n) == _norm_script(interrupted)
+        if interrupted and (catalog.norm_script(interrupted) in covered
+                            or any(catalog.norm_script(n) == catalog.norm_script(interrupted)
                                    for n, _ in counters["results"])):
             interrupted = None
 
@@ -463,7 +446,7 @@ class JobManager:
 
     def _script_log(self, job: dict, work_dir: Path, name: str) -> str:
         """Return a script's log: tdk's per-script file, else its run.log section."""
-        stem = _norm_script(name)
+        stem = catalog.norm_script(name)
         text = ""
         try:
             candidates = [p for p in (work_dir / "Logs").rglob("*.log")
@@ -495,7 +478,7 @@ class JobManager:
             if start:
                 if inside:
                     break
-                inside = _norm_script(start.group(1)) == stem
+                inside = catalog.norm_script(start.group(1)) == stem
                 continue
             if inside:
                 if _SCRIPT_DONE_RE.search(clean) or "EXECUTION SUMMARY" in clean:
@@ -535,7 +518,7 @@ class JobManager:
 
         runs, known, temp_suite = self._build_runs(job, prefix)
         # Known script names let the live counter attribute verdicts to scripts.
-        norm = [(_norm_script(s), s) for s in known]
+        norm = [(catalog.norm_script(s), s) for s in known]
         norm.sort(key=lambda t: len(t[0]), reverse=True)
         counters["known_norm"] = norm
 

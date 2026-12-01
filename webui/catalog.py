@@ -151,7 +151,7 @@ def module_scripts(module: str) -> list[str]:
 _script_module_cache: dict[str, str] | None = None
 
 
-def _norm_script(name: str) -> str:
+def norm_script(name: str) -> str:
     """Normalise a script name for matching: drop a .py suffix, upper-case."""
     name = name.strip()
     if name.lower().endswith(".py"):
@@ -167,10 +167,10 @@ def script_module_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
     for module in module_names():
         for script in module_scripts(module):
-            mapping.setdefault(_norm_script(script), module)
+            mapping.setdefault(norm_script(script), module)
     _script_module_cache = mapping
     return mapping
 
 
 def module_for_script(name: str) -> str | None:
-    return script_module_map().get(_norm_script(name))
+    return script_module_map().get(norm_script(name))
