@@ -5,26 +5,50 @@
 1. [What is CERDEX?](#1-what-is-cerdex)
 2. [Before You Begin](#2-before-you-begin)
 3. [Installation](#3-installation)
-4. [Post-Install: Updating Config Files](#4-post-install-updating-config-files)
-5. [Step 1 — Run Setup](#5-step-1--run-setup)
-6. [Step 2 — Run Tests](#6-step-2--run-tests)
-7. [Step 3 — View the Report](#7-step-3--view-the-report)
-8. [Common Run Scenarios](#8-common-run-scenarios)
-9. [Understanding Results](#9-understanding-results)
-10. [Uninstalling TDK](#10-uninstalling-tdk)
+4. [Prepare Config Files](#4-prepare-config-files)
+5. [Starting CERDEX: CLI or Web UI](#5-starting-cerdex-cli-or-web-ui)
+6. [Add a Device](#6-add-a-device)
+7. [Run Tests](#7-run-tests)
+8. [View Results](#8-view-results)
+9. [Web UI Reference](#9-web-ui-reference)
+10. [Uninstalling](#10-uninstalling)
 11. [Troubleshooting](#11-troubleshooting)
+12. [Quick Reference](#12-quick-reference)
 
 ---
 
 ## 1. What is CERDEX?
 
-CERDEX is a command-line tool that lets you run automated tests against RDK (Reference Design Kit) devices without needing the full TDK TestManager UI.
+CERDEX lets you run automated tests against RDK (Reference Design Kit) devices without needing the full TDK TestManager UI.
 
-You install it once, point it at your device, pick the tests you want to run, and get a report.
+It is **one app with two ways to use it**:
+
+- **CLI** — the `tdk` command in a terminal.
+- **Web UI** — the same tool in a browser, started from `tdk`.
+
+Both use the same test framework, config files and suites, and produce the same Excel reports. The Web UI simply runs the `tdk` CLI for you in the background.
 
 ```
-Install ──► Configure device ──► tdk setup ──► tdk run ──► tdk report
+Install ──► Prepare config files ──► Add a device ──► Run tests ──► View results
+            (same for both)          CLI: tdk setup   CLI: tdk run   CLI: tdk report
+                                     UI:  Devices     UI:  Run       UI:  Jobs / Reports
 ```
+
+### CLI or Web UI — at a glance
+
+| Task | CLI | Web UI |
+|------|-----|--------|
+| Start | `sudo tdk run` → answer **n** | `sudo tdk run` → answer **y** (or `sudo tdk --ui`) |
+| Add a device | `tdk setup` in a working directory | **Devices** page → **Add device** |
+| Give the device config file | `tdk setup` prompt or `--conf-name` | **Device config file** field |
+| Change device details | `tdk setup --overwrite` | **Delete** the device and add it again |
+| Run tests | `sudo tdk run` (interactive or with options) | **Run** page → **Start run** |
+| Watch progress | Terminal output | **Jobs** page (live log, pass/fail counters) |
+| View reports | `tdk report` | **Reports** page (view or download) |
+| Several devices | One working directory and terminal per device | Start a run per device; they run in parallel |
+| Closing the session | Stops the run | Closing the browser does **not** stop the run |
+
+Sections 2, 3 and 5 are the same for both. Sections 6–8 have a **From the CLI** and a **From the Web UI** part — follow the one you use.
 
 ---
 
@@ -35,7 +59,7 @@ Install ──► Configure device ──► tdk setup ──► tdk run ──�
 | Item | Details |
 |------|---------|
 | A Linux machine | Ubuntu 20.04 or later recommended |
-| A `tdk.deb` file | To be updated|
+| A `tdk.deb` file | To be updated |
 | A device config file | A device specific `.config` file for your device for certification tests |
 | Module config files | Variable files for the test modules you want to run |
 
@@ -58,13 +82,13 @@ You should see `200` response (for example, `HTTP/2 200` or `HTTP/1.1 200`). If 
 
 ## 3. Installation
 
-### Install the latest version
+### 3.1 Install tdk
+
+Install the latest version:
 
 ```bash
 sudo dpkg -i tdk.deb
 ```
-
-### Install a specific version
 
 If you need a particular TDK milestone version, set `TDK_VERSION` before installing:
 
@@ -72,7 +96,7 @@ If you need a particular TDK milestone version, set `TDK_VERSION` before install
 sudo TDK_VERSION=M149 dpkg -i tdk.deb
 ```
 
-### What the installer does
+#### What the installer does
 
 The installer will clone the test framework and fetch configuration files from GitHub. You will see output like this:
 
@@ -102,7 +126,30 @@ Next steps:
   3. Run: tdk run
 ```
 
-### Verify the installation
+#### Fix dependency errors (if any)
+
+If the install fails with dependency errors, run:
+
+```bash
+sudo apt -f install -y
+sudo dpkg -i tdk.deb
+```
+
+### 3.2 Enable the Web UI
+
+From a clone of this repository, run once after installing (or upgrading) `tdk.deb`:
+
+```bash
+sudo ./install.sh
+```
+
+This copies the launcher ([`cerdex.py`](cerdex.py)) and the web UI ([`webui/`](webui/)) to `/opt/cerdex/` and makes `tdk` ask whether to host the web UI (see [section 5](#5-starting-cerdex-cli-or-web-ui)). The original packaged command is moved aside to `/usr/local/bin/tdk.real` with `dpkg-divert`, so later `tdk.deb` upgrades keep updating it. To undo, run `sudo ./install.sh --uninstall`.
+
+> **CLI only?** You can skip this step. Everything in the CLI parts of this guide works with the plain packaged `tdk`.
+>
+> **Not installing?** From the repository folder, `sudo ./cerdex.py` behaves exactly like the installed `tdk`.
+
+### 3.3 Verify the installation
 
 ```bash
 tdk --version
@@ -114,20 +161,11 @@ Expected output:
 tdk M149
 ```
 
-### Fix dependency errors (if any)
-
-If the install fails with dependency errors, run:
-
-```bash
-sudo apt -f install -y
-sudo dpkg -i tdk.deb
-```
-
 ---
 
-## 4. Post-Install: Updating Config Files
+## 4. Prepare Config Files
 
-Before you can run any tests, you must copy your device-specific and module-specific configuration files into the framework's file store.
+**Same for CLI and Web UI.** Before you can run any tests, copy your device-specific and module-specific configuration files into the framework's file store. The web UI doesn't upload files, so this step is always done on the machine where `tdk` is installed.
 
 ### Where config files go
 
@@ -145,7 +183,7 @@ Your device config file (e.g., `mydevice.config`) must go into the `tdkvRDKServi
 sudo cp mydevice.config /opt/tdkv_repo/framework/fileStore/tdkvRDKServiceConfig/
 ```
 
-When `tdk setup` asks for `DeviceConfigFile name`, enter just the filename without the path — e.g., `mydevice.config`.
+When you add the device ([section 6](#6-add-a-device)), you give just this filename without the path — e.g., `mydevice.config` — either at the `tdk setup` prompt or in the web UI's **Device config file** field.
 
 ### Module config files
 
@@ -165,8 +203,6 @@ sudo cp BrowserPerformanceVariables.py /opt/tdkv_repo/framework/fileStore/
 sudo cp MediaValidationVariables.py  /opt/tdkv_repo/framework/fileStore/
 sudo cp PerformanceTestVariables.py    /opt/tdkv_repo/framework/fileStore/
 ```
-
----
 
 ### `rdkv_media` — Additional setup
 
@@ -197,29 +233,96 @@ Open `MediaValidationVariables.py` and update the following variables. Replace `
 | `lightning_apps_loc` | `"http://<HOST_IP>:8080/rdk-test-tool/fileStore/lightning-apps/"` |
 | `test_streams_base_path` | `"http://<HOST_IP>:8080/streams/"` |
 
-
 Then copy the file to the framework file store:
 
 ```bash
 sudo cp MediaValidationVariables.py /opt/tdkv_repo/framework/fileStore/
 ```
 
-> **Note:** The media server starts automatically when you run `tdk run` with the `rdkv_media` module. No manual server setup is required.
+> **Note:** The media server starts automatically when you run `tdk run` with the `rdkv_media` module (from the CLI or the web UI). No manual server setup is required.
 
 ---
 
-## 5. Step 1 — Run Setup
+## 5. Starting CERDEX: CLI or Web UI
 
-Before running tests, you must run `tdk setup` from the directory where you want your logs and reports to be saved. This creates a small config file in that directory that records your device details.
+### 5.1 How the launcher chooses
 
-### Choose a working directory
+When you start `tdk` in a terminal, it asks whether to host the web UI:
+
+```bash
+sudo tdk run
+❓ Do you want to host the CERDEX web UI? [y/N]:
+```
+
+| Answer | Result |
+|--------|--------|
+| **n** (or Enter) | Continues in the CLI with the usual interactive `tdk run` menu. |
+| **y** | Starts the web UI. |
+
+The question is only asked for a bare `tdk` or `tdk run` in an interactive terminal. These never ask and go straight to the CLI:
+
+- commands with arguments, such as `tdk run --suite RDK8_PVS_Suite` or `tdk setup --ip ...`
+- non-interactive shells (CI, scripts, the Copilot agent)
+- the web UI's own background runs
+
+### 5.2 Choose a mode without the question
+
+| Command | Mode |
+|---------|------|
+| `sudo tdk --cli` | CLI (same as answering **n**) |
+| `sudo tdk --ui` | Web UI (same as answering **y**) |
+| `sudo tdk --ui --ui-port 8085` | Web UI on another port (also `--ui-host`) |
+| `./cerdex.py --ui --demo` | Web UI demo mode from a repo checkout: simulated runs, no tdk needed |
+
+### 5.3 Using the CLI
+
+Nothing needs to be started: answer **n** or run any `tdk` command. Continue with [6A](#6a-from-the-cli), [7A](#7a-from-the-cli) and [8A](#8a-from-the-cli).
+
+### 5.4 Using the Web UI
+
+1. Start it (answer **y**, or `sudo tdk --ui`).
+2. Open `http://<vm-ip>:8700`, or `http://localhost:8700` on the same machine.
+3. Continue with [6B](#6b-from-the-web-ui), [7B](#7b-from-the-web-ui) and [8B](#8b-from-the-web-ui).
+
+**Stop:** press **Ctrl+C** in the terminal running the UI. Closing the browser tab does **not** stop the server.
+
+**Restart:** run the start command again (`sudo tdk --ui`, or `sudo ./cerdex.py --ui` from the repository folder). Devices, job history and reports are kept.
+
+> Runs still in progress when the server stops are marked `interrupted`. Let them finish, or cancel them, before stopping or restarting.
+
+### 5.5 Web UI dependencies
+
+The UI needs `flask` and `openpyxl`. Both are listed in [`requirements.txt`](requirements.txt) and come pre-installed in the tdk virtualenv (`/opt/TDK_ENV`), which the launcher uses automatically, so you can start it from any directory. On a machine without tdk (for demo mode), install them into a virtualenv first:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+---
+
+## 6. Add a Device
+
+A device is described by three values:
+
+| Value | Example | Notes |
+|-------|---------|-------|
+| IP address | `192.168.1.100` | |
+| Port | `9998` | Default `9998` |
+| Device config file | `mydevice.config` | The filename you copied in [section 4](#device-config-file), without the path |
+
+### 6A. From the CLI
+
+Run `tdk setup` from the directory where you want logs and reports to be saved. It creates a small config file there that records the device details. Use one working directory per device.
+
+#### Choose a working directory
 
 ```bash
 mkdir ~/tdk_tests
 cd ~/tdk_tests
 ```
 
-### Run setup
+#### Run setup (interactive)
 
 ```bash
 tdk setup
@@ -234,9 +337,17 @@ DeviceConfigFile name: mydevice.config
 ```
 
 - Press **Enter** to accept the default port (`9998`).
-- For `DeviceConfigFile name`, enter the filename of the `.config` file you copied in Step 4 (just the name, not the full path).
+- For `DeviceConfigFile name`, enter the filename of the `.config` file (just the name, not the full path).
 
-### What setup creates
+#### Run setup (non-interactive)
+
+You can skip the prompts by passing values directly:
+
+```bash
+tdk setup --ip 192.168.1.100 --port 9998 --conf-name mydevice.config
+```
+
+#### What setup creates
 
 A file named `tdk_runner_config.py` in your current directory:
 
@@ -246,25 +357,45 @@ Port="9998"
 deviceConfFileName="mydevice.config"
 ```
 
-### Setup with command-line options (non-interactive)
+#### Change device details later
 
-You can skip the prompts by passing values directly:
-
-```bash
-tdk setup --ip 192.168.1.100 --port 9998 --conf-name mydevice.config
-```
-
-### Changing device details later
-
-If you switch to a different device, re-run setup with `--overwrite`:
+Re-run setup with `--overwrite`:
 
 ```bash
 tdk setup --ip 192.168.2.50 --overwrite
 ```
 
+To use a different device for a single run without changing the setup, see [Override device details for a single run](#override-device-details-for-a-single-run).
+
+### 6B. From the Web UI
+
+No working directory or `tdk setup` is needed — the UI runs `tdk setup` for you in a separate directory for each run.
+
+1. Open the **Devices** page.
+2. Fill in the form:
+
+   | Field | What to enter |
+   |-------|---------------|
+   | **Name** | Any label, e.g. `Living room box` |
+   | **IP address** | Device IP, e.g. `192.168.1.100` |
+   | **Port** | Defaults to `9998` |
+   | **Device config file** | The config filename, e.g. `mydevice.config` (just the name, not the full path) |
+
+3. Click **Add device**. The device appears in the table below the form.
+
+Add as many devices as you need; each one can be used for runs in parallel. Devices are saved to `webui/data/devices.json` (`/opt/cerdex/webui/data/` once installed) and kept across restarts.
+
+#### Change device details later
+
+Devices can't be edited. Click **Delete** next to the device and add it again with the new values. Past jobs and reports for that device are kept.
+
+> The UI doesn't check that the config file exists. If a run fails at setup, make sure the file is in `/opt/tdkv_repo/framework/fileStore/tdkvRDKServiceConfig/` and the name matches exactly.
+
 ---
 
-## 6. Step 2 — Run Tests
+## 7. Run Tests
+
+### 7A. From the CLI
 
 Make sure you are in the same directory where `tdk_runner_config.py` was created.
 
@@ -273,9 +404,9 @@ cd ~/tdk_tests
 sudo tdk run
 ```
 
-### Interactive mode (default)
+#### Interactive mode (default)
 
-Running `sudo tdk run` without arguments launches an interactive menu.
+Running `sudo tdk run` without arguments launches an interactive menu (after you answer **n** to the web UI question, if the launcher is installed).
 
 **Step 1: Choose between a module or a suite**
 
@@ -340,9 +471,109 @@ Logs saved to:     Logs/rdkservices/
 Report saved to:   CSV_reports/rdkservices/TDK_ExecutionResult_4521.xlsx
 ```
 
+#### Common run scenarios
+
+Passing options skips both the interactive menu and the web UI question.
+
+##### Run a single specific script
+
+```bash
+sudo tdk run --module rdkv_performance --script RDKV_CERT_PVS_AppManager_TimeTo_Install_App.py
+```
+
+##### Run multiple specific scripts
+
+```bash
+sudo tdk run --module rdkv_performance \
+    --script RDKV_CERT_PVS_AppManager_TimeTo_Install_App.py \
+    --script RDKV_CERT_PVS_Apps_TimeTo_Video_PlayPause_4K_MKV.py
+```
+
+##### Run all scripts in a module
+
+```bash
+sudo tdk run --module rdkservices --all
+```
+
+##### Run a predefined test suite
+
+Suites are curated lists of scripts across modules. To see what suites are available:
+
+```bash
+sudo tdk run --list-suites
+```
+
+Sample output:
+
+```
+Available suites:
+  • <suite_1> — <description>
+  • <suite_2> — <description>
+```
+
+Run a suite:
+
+```bash
+sudo tdk run --suite RDK8_PVS_Suite
+```
+
+##### Override device details for a single run
+
+Useful if you want to test against a different device without re-running setup:
+
+```bash
+sudo tdk run --ip 192.168.2.50 --port 9998
+```
+
+##### Skip confirmation prompts (automated / CI use)
+
+```bash
+sudo tdk run --module rdkservices --all --assume-yes
+```
+
+### 7B. From the Web UI
+
+1. Open the **Run** page.
+2. Pick a **Device** (added in [6B](#6b-from-the-web-ui)).
+3. Under **What to run**, choose one:
+   - **Test suite** — pick a suite. Its scripts are listed with all of them selected; uncheck any to run a subset (**Select all** / **Clear** help).
+   - **Full module** — pick a module. Its scripts are listed with a **Filter…** box; keep all checked to run the whole module, or uncheck some. If the scripts can't be listed, type script names into the text box instead (e.g. `RDKV_CERT_AVS_AppManager.py`).
+4. Click **Start run**. You are taken to the job page.
+
+#### Watch progress
+
+- The job page shows the **live log** and **Passed** / **Failed** counters that update as each script finishes.
+- The **Jobs** page lists every run with its device, target, status and counts. Click a job to open it.
+- **Closing the browser does not stop a run.** Come back later and the Jobs page shows its current state.
+- **Several devices at once:** start a run for each device. Each run has its own working directory and process, so they execute in parallel.
+
+#### Cancel a run
+
+Click **Cancel** on the job page. The run is marked `cancelled`, and a partial report (`TDK_PartialResult_<job>.xlsx`) is generated with each finished script's verdict and log, and the interrupted script as `CANCELLED`.
+
 ---
 
-## 7. Step 3 — View the Report
+## 8. View Results
+
+### 8A. From the CLI
+
+#### Output files
+
+Every test run produces two outputs in your working directory:
+
+```
+~/tdk_tests/
+├── Logs/
+│   └── rdkv_performance/
+│       └── RDKV_CERT_PVS_Apps_TimeTo_Video_PlayPause_4K_MKV_4521.log   ← full execution log
+└── CSV_reports/
+    └── rdkv_performance/
+        └── TDK_ExecutionResult_4521.xlsx        ← summary report
+```
+
+The number `4521` is a unique run ID assigned to that execution.
+
+#### Open the report viewer
 
 After a test run, launch the interactive HTML report viewer:
 
@@ -365,104 +596,77 @@ The report viewer shows:
 - Expandable log output for each test case
 <img width="1358" height="636" alt="image" src="https://github.com/user-attachments/assets/190d6fd9-6625-48b5-8f38-6f85b4e6191b" />
 
-
-### View a specific report file
+View a specific report file:
 
 ```bash
 tdk report --file CSV_reports/rdkv_performance/TDK_ExecutionResult_4521.xlsx
 ```
 
-### Use a different port (if 8899 is taken)
+Use a different port (if 8899 is taken):
 
 ```bash
 tdk report --port 9000
 ```
 
----
+### 8B. From the Web UI
 
-## 8. Common Run Scenarios
+- **Reports** page — lists every report with its device, target and time. Click **View** to open it as a table in the browser (each row's log can be viewed there), or **Download** to get the `.xlsx`.
+- **Job page** — the **Reports** section lists the reports of that run, with view and download links.
 
-### Run a single specific script
-
-```bash
-sudo tdk run --module rdkv_performance --script RDKV_CERT_PVS_AppManager_TimeTo_Install_App.py
-```
-
-### Run all scripts in a module (skip interactive selection)
-
-```bash
-sudo tdk run --module rdkservices --all
-```
-
-### Run a predefined test suite
-
-Suites are curated lists of scripts across modules. To see what suites are available:
-
-```bash
-sudo tdk run --list-suites
-```
-
-Sample output:
+The files are on disk in the run's own directory, with the same layout as the CLI:
 
 ```
-Available suites:
-  • <suite_1> — <description>
-  • <suite_2> — <description>
-```
-
-Run a suite:
-
-```bash
-sudo tdk run --suite RDK8_PVS_Suite
-```
-
-### Run multiple specific scripts
-
-```bash
-sudo tdk run --module rdkv_performance \
-    --script RDKV_CERT_PVS_AppManager_TimeTo_Install_App.py \
-    --script RDKV_CERT_PVS_Apps_TimeTo_Video_PlayPause_4K_MKV.py
-```
-
-### Override device details for a single run
-
-Useful if you want to test against a different device without re-running setup:
-
-```bash
-sudo tdk run --ip 192.168.2.50 --port 9998
-```
-
-### Skip confirmation prompts (automated / CI use)
-
-```bash
-sudo tdk run --module rdkservices --all --assume-yes
+webui/runs/<job-id>/          (/opt/cerdex/webui/runs/ once installed)
+├── run.log                   ← full output of tdk setup + tdk run
+├── Logs/<module>/...
+└── CSV_reports/<module>/TDK_ExecutionResult_<id>.xlsx
 ```
 
 ---
 
-## 9. Understanding Results
+## 9. Web UI Reference
 
-### Output files
+### How a run maps to `tdk`
 
-Every test run produces two outputs in your working directory:
+For each run the server creates `webui/runs/<job-id>/` and executes, inside it:
 
-```
-~/tdk_tests/
-├── Logs/
-│   └── rdkv_performance/
-│       └── RDKV_CERT_PVS_Apps_TimeTo_Video_PlayPause_4K_MKV_4521.log   ← full execution log
-└── CSV_reports/
-    └── rdkv_performance/
-        └── TDK_ExecutionResult_4521.xlsx        ← summary report
+```bash
+tdk setup --ip <ip> --port <port> [--conf-name <file>] --overwrite
+tdk run --suite <suite> --assume-yes          # or: --module <name> --all --assume-yes
 ```
 
-The number `4521` is a unique run ID assigned to that execution.
+* **Subset of a suite:** each selected script is mapped to its module and run with `tdk run --module <m> --script a.py --script b.py --assume-yes`. If a script can't be mapped because the framework tree isn't available, the UI writes a temporary suite file (`_cerdex_tmp_*.xml`) into the suites directory, which must then be writable.
+* **Scripts of a module:** listed from `CERDEX_SCRIPTS_DIR`. A subset runs as `tdk run --module <name> --script A.py --script B.py --assume-yes`.
+* **Live progress:** a verdict is only counted when the log line names a known script, so setup messages don't inflate the counts. The final figures are checked against the Excel report.
+* **Job history** is saved to `webui/data/jobs.json` and survives a restart.
 
-## 10. Uninstalling TDK
+### Configuration (environment variables)
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `CERDEX_UI_HOST` | `0.0.0.0` | Bind address (or `--ui-host`) |
+| `CERDEX_UI_PORT` | `8700` | Web UI port (or `--ui-port`) |
+| `CERDEX_UI_FAKE` | off | Demo mode (or `--demo`) |
+| `CERDEX_UI_SUDO` | off | Prefix `tdk` calls with `sudo` |
+| `TDK_BIN` | packaged `tdk` (`/usr/local/bin/tdk.real` once installed) | Path to the `tdk` binary the UI runs |
+| `CERDEX_SCRIPTS_DIR` | `/opt/tdkv_repo` | Framework tree scanned to list a module's scripts |
+| `CERDEX_SUITES_DIR` | `/opt/tdk-runner/suites`, `/opt/cerdex/suites`, or repo `suites/` | Suite XML files |
+| `CERDEX_MODULES_JSON` | `/opt/tdk-runner/tdk_modules.json`, `/opt/cerdex/tdk_modules.json`, or repo copy | Module catalogue |
+| `CERDEX_UI_DATA` | `<webui>/data` | Devices + job history |
+| `CERDEX_UI_RUNS` | `<webui>/runs` | Per‑run working dirs, logs, reports |
+
+### Security note
+
+This is an internal operations tool. Suite and module names are validated against the catalogue, arguments are passed to `tdk` as a list rather than through a shell, and report downloads are limited to the runs directory. Run it on a trusted network only, never on the public internet.
+
+---
+
+## 10. Uninstalling
 
 To completely remove CERDEX and all its files:
 
 ```bash
+sudo ./install.sh --uninstall   # only if you enabled the Web UI (section 3.2)
 sudo apt purge -y tdk
 ```
 
@@ -470,15 +674,17 @@ This removes:
 - The `tdk` command
 - The cloned test framework (`/opt/tdkv_repo`)
 - The Python virtual environment (`/opt/TDK_ENV`)
-- All fetched config files (`/opt/cerdex`)
+- All fetched config files, and the web UI with its devices and job history (`/opt/cerdex`)
 
-> **Note:** Your working directory (`~/tdk_tests/`) and its logs/reports are **not** removed.
+> **Note:** Your CLI working directory (`~/tdk_tests/`) and its logs/reports are **not** removed. Copy any web UI reports you want to keep out of `/opt/cerdex/webui/runs/` first.
 
 ---
 
 ## 11. Troubleshooting
 
-### "tdk: command not found"
+### 11A. Installation and CLI
+
+#### "tdk: command not found"
 
 The package may not have installed correctly.
 
@@ -490,7 +696,9 @@ dpkg -l | grep tdk
 sudo dpkg -i tdk.deb
 ```
 
-### "tdk --version" shows "unknown"
+If this happens after `apt purge tdk` and a reinstall while the web UI launcher was enabled, run `sudo ./install.sh` to restore it, or `sudo ./install.sh --uninstall` for the plain CLI.
+
+#### "tdk --version" shows "unknown"
 
 The test framework was not cloned properly during install.
 
@@ -502,7 +710,7 @@ ls /opt/tdkv_repo
 sudo dpkg -i tdk.deb
 ```
 
-### "Setup not completed" when running `tdk run`
+#### "Setup not completed" when running `tdk run`
 
 You are either in the wrong directory, or you have not run `tdk setup` yet.
 
@@ -514,7 +722,7 @@ ls tdk_runner_config.py
 tdk setup
 ```
 
-### "Setup file is incomplete"
+#### "Setup file is incomplete"
 
 The `tdk_runner_config.py` is missing required values. Re-run setup with `--overwrite`:
 
@@ -522,7 +730,7 @@ The `tdk_runner_config.py` is missing required values. Re-run setup with `--over
 tdk setup --overwrite
 ```
 
-### Config file validation fails
+#### Config file validation fails
 
 Example error:
 
@@ -538,7 +746,7 @@ sudo cp BrowserPerformanceVariables.py /opt/tdkv_repo/framework/fileStore/
 sudo tdk run
 ```
 
-### Install fails: "Could not determine latest tdk-core tag"
+#### Install fails: "Could not determine latest tdk-core tag"
 
 Your machine cannot reach GitHub. Check your network connection:
 
@@ -552,14 +760,14 @@ If you know which version you need, pin it explicitly:
 sudo TDK_VERSION=M149 dpkg -i tdk.deb
 ```
 
-### Install fails: dependency errors
+#### Install fails: dependency errors
 
 ```bash
 sudo apt -f install -y
 sudo dpkg -i tdk.deb
 ```
 
-### pip install fails during postinst
+#### pip install fails during postinst
 
 Manually install the Python dependencies:
 
@@ -573,7 +781,7 @@ If that does not work, purge and reinstall:
 sudo dpkg --purge tdk && sudo dpkg -i tdk.deb
 ```
 
-### Report viewer does not open
+#### Report viewer does not open
 
 Try running without auto-open and access the URL manually:
 
@@ -589,37 +797,67 @@ tdk report --port 9000
 # Open http://localhost:9000 in your browser
 ```
 
+### 11B. Web UI
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `tdk` doesn't ask about the web UI | Run `sudo ./install.sh` (again after removing and reinstalling `tdk.deb`). Commands with arguments and non-interactive shells never ask. |
+| `the web UI needs flask and openpyxl` | Install tdk (its virtualenv has them) or run `pip install -r requirements.txt`. |
+| Port already in use | `sudo tdk --ui --ui-port 8085` |
+| Run fails at `tdk setup` | Check the device's **Device config file** name and that the file is in `/opt/tdkv_repo/framework/fileStore/tdkvRDKServiceConfig/` ([section 4](#device-config-file)). |
+| Run fails with "Missing: …Variables.py" | Copy the module config files ([section 4](#module-config-files)). |
+| Suite list empty | Suites weren't found. Point `CERDEX_SUITES_DIR` at the folder that contains your `*.xml` suites. |
+| Module picker shows a text box | Module scripts couldn't be listed. Set `CERDEX_SCRIPTS_DIR` to your framework tree, or type the script names. |
+| Runs fail with permission errors | Start the UI with `sudo tdk --ui`, or set `CERDEX_UI_SUDO=1`. |
+| Job shows `interrupted` | The UI server stopped while it was running. Start the run again. |
+
 ---
 
-## Quick Reference
+## 12. Quick Reference
+
+### Install
 
 ```bash
-# Install
 sudo dpkg -i tdk.deb
 sudo TDK_VERSION=M149 dpkg -i tdk.deb     # specific version
-
-# Check version
+sudo ./install.sh                         # enable the web UI (from this repo)
 tdk --version
+```
 
-# Setup (run once per working directory)
+### CLI
+
+```bash
+# Add a device (once per working directory)
 tdk setup
 tdk setup --ip 192.168.1.100 --port 9998 --conf-name mydevice.config
 
-# Run tests (interactive)
+# Run tests (interactive — answer "n" to the web UI question)
 sudo tdk run
 
 # Run tests (non-interactive)
 sudo tdk run --module rdkv_performance --script RDKV_PERF_BrowserMemory.py
 sudo tdk run --module rdkservices --all
 sudo tdk run --suite RDK8_PVS_Suite
-
-# List available suites
 sudo tdk run --list-suites
 
 # View report
 tdk report
 tdk report --file CSV_reports/rdkv_performance/TDK_ExecutionResult_4521.xlsx
+```
 
-# Uninstall
+### Web UI
+
+```bash
+sudo tdk run                  # answer "y"
+sudo tdk --ui                 # or start it directly
+sudo tdk --ui --ui-port 8085  # different port
+# Open http://<vm-ip>:8700 → Devices → Run → Jobs → Reports
+# Stop: Ctrl+C in that terminal. Restart: run the command again.
+```
+
+### Uninstall
+
+```bash
+sudo ./install.sh --uninstall
 sudo apt purge -y tdk
 ```

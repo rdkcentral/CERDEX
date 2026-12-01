@@ -1,9 +1,9 @@
 """Flask application for the CERDEX web UI.
 
-Run from the repository root:
+Start it through the CERDEX launcher (see README.md, "Web UI"):
 
-    python -m webui.app                      # against the real tdk CLI
-    CERDEX_UI_FAKE=1 python -m webui.app      # demo mode (no tdk required)
+    ./cerdex.py --ui                         # against the real tdk CLI
+    ./cerdex.py --ui --demo                  # demo mode (no tdk required)
 """
 from __future__ import annotations
 
