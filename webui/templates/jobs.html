@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block nav_jobs %}active{% endblock %}
+{% block content %}
+<h1>Jobs</h1>
+<p class="muted small">Runs execute on the server. Closing the browser does not stop them — this list keeps updating.</p>
+
+<table class="grid" id="jobs-table">
+  <thead>
+    <tr><th>Device</th><th>Target</th><th>Status</th><th>Passed</th><th>Failed</th><th>Started</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.device_name }} <span class="muted">({{ j.ip }})</span></td>
+      <td>{{ j.run_type }}: {{ j.target }}</td>
+      <td><span class="status js-status" data-job="{{ j.id }}">{{ j.status }}</span></td>
+      <td class="js-passed" data-job="{{ j.id }}">{{ j.summary.passed }}</td>
+      <td class="js-failed" data-job="{{ j.id }}">{{ j.summary.failed }}</td>
+      <td>{{ j.started_at or j.created_at }}</td>
+      <td class="right"><a class="btn small" href="{{ url_for('job_detail', job_id=j.id) }}">Open</a></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">No runs yet. Start one on the <a href="{{ url_for('run_form') }}">Run</a> page.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>cerdexPollJobs();</script>
+{% endblock %}

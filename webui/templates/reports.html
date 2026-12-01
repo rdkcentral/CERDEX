@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block nav_reports %}active{% endblock %}
+{% block content %}
+<h1>Reports</h1>
+{% if items %}
+<table class="grid">
+  <thead>
+    <tr><th>Report</th><th>Device</th><th>Target</th><th>When</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for it in items %}
+    <tr>
+      <td>{{ it.name }}</td>
+      <td>{{ it.device_name }}</td>
+      <td>{{ it.target }}</td>
+      <td>{{ it.created_at }}</td>
+      <td class="right">
+        <a class="btn small" href="{{ url_for('report_view', path=it.path) }}">View</a>
+        <a class="btn small ghost" href="{{ url_for('report_download', path=it.path) }}">Download</a>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No reports yet. Finished runs will list their reports here.</p>
+{% endif %}
+{% endblock %}

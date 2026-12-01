@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block nav_reports %}active{% endblock %}
+{% block content %}
+<a href="{{ url_for('reports_list') }}" class="back">&larr; All reports</a>
+<h1>{{ name }}</h1>
+
+<div class="summary-bar">
+  <span class="pill total">Total {{ report.summary.total }}</span>
+  <span class="pill pass">Passed {{ report.summary.passed }}</span>
+  <span class="pill fail">Failed {{ report.summary.failed }}</span>
+  <a class="btn small ghost" href="{{ url_for('report_download', path=path) }}">Download .xlsx</a>
+</div>
+
+<table class="grid">
+  <thead>
+    <tr>{% for h in report.headers %}<th>{{ h }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% for row in report.rows %}
+    <tr>
+      {% for cell in row %}
+        {% if loop.index0 == report.status_idx %}
+          <td><span class="status {{ 'ok' if cell.upper() in ['SUCCESS','PASS','PASSED'] else 'bad' if cell.upper() in ['FAILURE','FAIL','FAILED'] else '' }}">{{ cell }}</span></td>
+        {% elif report.headers[loop.index0] | default('') | trim | lower == 'log' and cell.strip() %}
+          <td><details><summary>View log</summary><pre class="log">{{ cell }}</pre></details></td>
+        {% else %}
+          <td>{{ cell }}</td>
+        {% endif %}
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

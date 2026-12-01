@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block nav_devices %}active{% endblock %}
+{% block content %}
+<h1>Devices</h1>
+
+<form class="card form-inline" method="post" action="{{ url_for('add_device') }}">
+  <div class="field">
+    <label>Name</label>
+    <input name="name" placeholder="Living room box" required>
+  </div>
+  <div class="field">
+    <label>IP address</label>
+    <input name="ip" placeholder="192.168.1.100" required>
+  </div>
+  <div class="field small">
+    <label>Port</label>
+    <input name="port" value="9998">
+  </div>
+  <div class="field">
+    <label>Device config file</label>
+    <input name="conf_name" placeholder="mydevice.config">
+  </div>
+  <button type="submit" class="btn primary">Add device</button>
+</form>
+
+{% if devices %}
+<table class="grid">
+  <thead>
+    <tr><th>Name</th><th>IP</th><th>Port</th><th>Config file</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for d in devices %}
+    <tr>
+      <td>{{ d.name }}</td>
+      <td>{{ d.ip }}</td>
+      <td>{{ d.port }}</td>
+      <td>{{ d.conf_name or "—" }}</td>
+      <td class="right">
+        <form method="post" action="{{ url_for('delete_device', device_id=d.id) }}"
+              onsubmit="return confirm('Remove {{ d.name }}?');">
+          <button class="btn danger small">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No devices yet. Add one above to get started.</p>
+{% endif %}
+{% endblock %}

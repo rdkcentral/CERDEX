@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block nav_jobs %}active{% endblock %}
+{% block content %}
+<a href="{{ url_for('jobs_list') }}" class="back">&larr; All jobs</a>
+<h1>{{ job.run_type }}: {{ job.target }}</h1>
+
+<div class="card meta" data-job="{{ job.id }}">
+  <div><span class="muted">Device</span><br>{{ job.device_name }} ({{ job.ip }}:{{ job.port }})</div>
+  <div><span class="muted">Status</span><br><span class="status js-status" data-job="{{ job.id }}">{{ job.status }}</span></div>
+  <div><span class="muted">Passed</span><br><span class="js-passed" data-job="{{ job.id }}">{{ job.summary.passed }}</span></div>
+  <div><span class="muted">Failed</span><br><span class="js-failed" data-job="{{ job.id }}">{{ job.summary.failed }}</span></div>
+  <div><span class="muted">Started</span><br>{{ job.started_at or "—" }}</div>
+  <div class="right">
+    {% if job.status in ["pending", "running"] %}
+    <form method="post" action="{{ url_for('job_cancel', job_id=job.id) }}" id="cancel-form">
+      <button class="btn danger small">Cancel</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<h2>Live log</h2>
+<pre id="log" class="log" data-job="{{ job.id }}">Loading…</pre>
+
+<h2>Reports</h2>
+<div id="reports">
+  {% if job.reports %}
+    <ul class="report-links">
+      {% for r in job.reports %}
+      <li>
+        <a href="{{ url_for('report_view', path=r) }}">{{ r.split('/')[-1].split('\\')[-1] }}</a>
+        <a class="muted small" href="{{ url_for('report_download', path=r) }}">download</a>
+      </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No report yet — it appears here when the run finishes.</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>cerdexWatchJob("{{ job.id }}");</script>
+{% endblock %}
