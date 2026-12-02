@@ -1,0 +1,116 @@
+<!--
+ If not stated otherwise in this file or this component's LICENSE file the
+ following copyright and licenses apply:
+
+ Copyright 2026 RDK Management
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+ http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+{% extends "base.html" %}
+{% block nav_run %}active{% endblock %}
+{% block content %}
+<h1>Run tests</h1>
+
+{% if not devices %}
+  <p class="muted">Add a device first on the <a href="{{ url_for('devices') }}">Devices</a> page.</p>
+{% else %}
+<form class="card" method="post" action="{{ url_for('run_form') }}">
+  <div class="field">
+    <label>Device</label>
+    <select name="device_id" required>
+      {% for d in devices %}
+      <option value="{{ d.id }}">{{ d.name }} — {{ d.ip }}:{{ d.port }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="field">
+    <label>What to run</label>
+    <div class="radio-row">
+      <label class="radio"><input type="radio" name="run_type" value="suite" checked onchange="cerdexToggleRunType()"> Test suite</label>
+      <label class="radio"><input type="radio" name="run_type" value="module" onchange="cerdexToggleRunType()"> Full module</label>
+    </div>
+  </div>
+
+  <div class="field" id="suite-field">
+    <label>Suite</label>
+    <select name="target_suite" onchange="document.getElementById('target').value=this.value; cerdexLoadSuiteScripts()">
+      {% for s in suites %}
+      <option value="{{ s.name }}">{{ s.name }} ({{ s.count }} scripts){% if s.description %} — {{ s.description }}{% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="field" id="suite-scripts-field">
+    <label>Scripts in this suite <span class="muted small">(all selected — uncheck any to run a subset)</span></label>
+    <div class="scripts-toolbar">
+      <button type="button" class="btn small" onclick="cerdexSelectAllScripts(true)">Select all</button>
+      <button type="button" class="btn small ghost" onclick="cerdexSelectAllScripts(false)">Clear</button>
+      <span class="muted small" id="scripts-count"></span>
+    </div>
+    <div id="suite-scripts" class="scripts-list"></div>
+    <input type="hidden" name="scripts_present" value="1">
+  </div>
+
+  <div class="field hidden" id="module-field">
+    <label>Module</label>
+    <select name="target_module" onchange="document.getElementById('target').value=this.value; cerdexLoadModuleScripts()">
+      {% for m in modules %}
+      <option value="{{ m.name }}">{{ m.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="field hidden" id="module-scripts-field">
+    <label>Scripts <span class="muted small" id="module-scripts-hint"></span></label>
+    <div id="module-picker" class="hidden">
+      <div class="scripts-toolbar">
+        <input type="text" id="module-script-filter" class="filter-input" placeholder="Filter…" oninput="cerdexFilterModuleScripts()">
+        <button type="button" class="btn small" onclick="cerdexSelectAllModuleScripts(true)">Select all</button>
+        <button type="button" class="btn small ghost" onclick="cerdexSelectAllModuleScripts(false)">Clear</button>
+        <span class="muted small" id="module-scripts-count"></span>
+      </div>
+      <div id="module-scripts" class="scripts-list"></div>
+    </div>
+    <div id="module-manual" class="hidden">
+      <textarea name="module_scripts" rows="3" placeholder="e.g. RDKV_CERT_AVS_AppManager.py"></textarea>
+      <div class="muted small">Couldn't list scripts automatically — type names (one per line or comma-separated), or leave empty to run all.</div>
+    </div>
+  </div>
+
+  <input type="hidden" name="target" id="target" value="{{ suites[0].name if suites else '' }}">
+
+  <button type="submit" class="btn primary">Start run</button>
+  <p class="muted small">The run executes on the server. You can close this tab — it keeps running, and you can watch it from the <a href="{{ url_for('jobs_list') }}">Jobs</a> page. Start runs on several devices to execute them in parallel.</p>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function cerdexToggleRunType() {
+  const isSuite = document.querySelector('input[name=run_type]:checked').value === 'suite';
+  document.getElementById('suite-field').classList.toggle('hidden', !isSuite);
+  document.getElementById('suite-scripts-field').classList.toggle('hidden', !isSuite);
+  document.getElementById('module-field').classList.toggle('hidden', isSuite);
+  document.getElementById('module-scripts-field').classList.toggle('hidden', isSuite);
+  const src = isSuite ? document.querySelector('select[name=target_suite]')
+                      : document.querySelector('select[name=target_module]');
+  if (src) document.getElementById('target').value = src.value;
+  if (isSuite) cerdexLoadSuiteScripts();
+  else cerdexLoadModuleScripts();
+}
+cerdexToggleRunType();
+</script>
+{% endblock %}
