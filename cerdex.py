@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+
 ##########################################################################
 # If not stated otherwise in this file or this component's LICENSE
 # file the following copyright and licenses apply:
@@ -17,7 +19,6 @@
 # limitations under the License.
 ##########################################################################
 
-#!/usr/bin/env python3
 """CERDEX — single entry point for the tdk CLI and the web UI.
 
 After `sudo ./install.sh` this launcher *is* the `tdk` command:
