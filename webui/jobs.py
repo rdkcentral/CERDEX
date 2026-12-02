@@ -29,8 +29,8 @@ This is the part that answers the two hard questions:
   their logs/reports never collide.
 
 Job state is persisted to jobs.json so history and reports survive a restart.
-Running jobs cannot survive a server restart (their processes are children of
-the server); on startup such jobs are marked "interrupted".
+Process groups are stopped on server shutdown and recovered before interrupted
+jobs release their device reservations.
 """
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -80,6 +81,145 @@ def valid_port(port: str) -> bool:
     return str(port).isdigit() and 1 <= int(port) <= 65535
 
 
+_PROCESS_TERM_TIMEOUT = 5
+_PROCESS_KILL_TIMEOUT = 5
+_ACTIVE_STATUSES = {"pending", "running", "stopping"}
+
+
+class _ShutdownRequested(Exception):
+    """Raised when a worker is prevented from launching another tdk command."""
+
+
+class _ProcessGroupStillRunning(Exception):
+    """Raised when a tdk process group could not be confirmed stopped."""
+
+
+def _read_proc_stat(pid: int) -> tuple[str, int, str] | None:
+    """Return state, process group, and start time for a Linux process."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    except FileNotFoundError:
+        return None
+    fields = stat[stat.rfind(")") + 2 :].split()
+    if len(fields) < 20:
+        return None
+    return fields[0], int(fields[2]), fields[19]
+
+
+def _read_process_identity(pid: int) -> tuple[int, str] | None:
+    if sys.platform.startswith("linux"):
+        stat = _read_proc_stat(pid)
+        return (stat[1], stat[2]) if stat else None
+    if os.name != "posix":
+        return None
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "pgid=,lstart=", "-p", str(pid)],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise OSError("Could not verify process identity with ps.") from exc
+    if result.returncode != 0:
+        if result.stdout.strip() or result.stderr.strip():
+            raise OSError("Could not verify process identity with ps.")
+        return None
+    if not result.stdout.strip():
+        return None
+    fields = result.stdout.strip().split(None, 1)
+    if len(fields) != 2:
+        raise OSError("Could not parse process identity from ps.")
+    try:
+        return int(fields[0]), fields[1]
+    except ValueError as exc:
+        raise OSError("Could not parse process identity from ps.") from exc
+
+
+def _read_boot_id() -> str:
+    return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+
+
+def _process_group_exists(pgid: int) -> bool:
+    """Check for live group members, treating only zombies as already stopped."""
+    if sys.platform.startswith("linux"):
+        try:
+            entries = os.scandir("/proc")
+        except OSError:
+            entries = None
+        if entries is not None:
+            with entries:
+                for entry in entries:
+                    if not entry.name.isdigit():
+                        continue
+                    try:
+                        stat = _read_proc_stat(int(entry.name))
+                    except (OSError, ValueError):
+                        return True
+                    if stat and stat[1] == pgid and stat[0] != "Z":
+                        return True
+            return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_for_process_group(pgid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while _process_group_exists(pgid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _terminate_process_group(pgid: int, *, trusted: bool) -> bool:
+    """Stop a process group and return only after it has no live members."""
+    if not _process_group_exists(pgid):
+        return True
+    if not trusted and os.name != "posix":
+        return False
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    if _wait_for_process_group(pgid, _PROCESS_TERM_TIMEOUT):
+        return True
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return _wait_for_process_group(pgid, _PROCESS_KILL_TIMEOUT)
+
+
+def _terminate_process(proc: subprocess.Popen, *, trusted: bool) -> bool:
+    if os.name == "posix":
+        return _terminate_process_group(proc.pid, trusted=trusted)
+    if proc.poll() is not None:
+        return True
+    try:
+        proc.terminate()
+        proc.wait(timeout=_PROCESS_TERM_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=_PROCESS_KILL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return False
+    except OSError:
+        return False
+    return proc.poll() is not None
+
+
 class DeviceBusyError(Exception):
     """Raised when a run is requested for a device that already has one active."""
 
@@ -93,16 +233,140 @@ class JobManager:
         self._lock = threading.RLock()
         self._jobs: dict[str, dict] = {}
         self._procs: dict[str, subprocess.Popen] = {}
+        self._threads: dict[str, threading.Thread] = {}
         self._cancelled: set[str] = set()
+        self._shutdown_jobs: set[str] = set()
+        self._shutting_down = False
         self._load()
 
     # -- persistence --------------------------------------------------------
     def _load(self) -> None:
+        changed = False
         for job in store.load_jobs(config.JOBS_FILE):
-            if job.get("status") in {"pending", "running"}:
-                job["status"] = "interrupted"
-                job["finished_at"] = job.get("finished_at") or _now()
+            if job.get("status") in _ACTIVE_STATUSES:
+                if job.get("status") == "pending":
+                    self._mark_interrupted(job)
+                    changed = True
+                elif self._recover_process(job):
+                    self._mark_interrupted(job)
+                    changed = True
+                else:
+                    job["status"] = "stopping"
+                    job["recovery_error"] = (
+                        "Could not confirm the previous process stopped; "
+                        "the device remains reserved."
+                    )
+                    self._log_recovery_issue(job, job["recovery_error"])
+                    changed = True
             self._jobs[job["id"]] = job
+        if changed:
+            self._persist()
+
+    @staticmethod
+    def _mark_interrupted(job: dict) -> None:
+        job["status"] = "interrupted"
+        job["finished_at"] = job.get("finished_at") or _now()
+        job.pop("process", None)
+        job["process_starting"] = False
+        job.pop("recovery_error", None)
+
+    @staticmethod
+    def _log_recovery_issue(job: dict, message: str) -> None:
+        try:
+            with Path(job["log_file"]).open("a", encoding="utf-8") as fh:
+                fh.write(f"\n[cerdex-ui] WARNING: {message}\n")
+        except OSError as exc:
+            print(f"cerdex: could not record process recovery warning: {exc}", file=sys.stderr)
+
+    def _recover_process(self, job: dict) -> bool:
+        process = job.get("process")
+        if not process:
+            # A current-format job with no launch in progress has no child process.
+            return "process_starting" in job and not job["process_starting"]
+        if os.name != "posix":
+            return False
+
+        pid = process.get("pid")
+        pgid = process.get("pgid")
+        start_time = process.get("start_time")
+        if (
+            type(pid) is not int
+            or type(pgid) is not int
+            or pid <= 1
+            or pgid != pid
+            or not start_time
+        ):
+            return False
+        if sys.platform.startswith("linux"):
+            try:
+                if process.get("boot_id") != _read_boot_id():
+                    return bool(process.get("boot_id"))
+            except OSError:
+                return False
+        try:
+            identity = _read_process_identity(pid)
+        except OSError:
+            return False
+        if identity and identity != (pgid, start_time):
+            return False
+        return _terminate_process_group(pgid, trusted=False)
+
+    def shutdown(self) -> None:
+        """Stop active tdk process groups before the web server exits."""
+        with self._lock:
+            self._shutting_down = True
+            job_ids = [
+                job_id for job_id, job in self._jobs.items()
+                if job.get("status") in _ACTIVE_STATUSES
+            ]
+            self._shutdown_jobs.update(job_ids)
+            procs = [(job_id, self._procs.get(job_id)) for job_id in job_ids]
+            threads = [self._threads[job_id] for job_id in job_ids if job_id in self._threads]
+
+        for job_id, proc in procs:
+            if not proc:
+                continue
+            if not _terminate_process(proc, trusted=True):
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                    if job:
+                        job["status"] = "stopping"
+                        job["recovery_error"] = (
+                            "Could not confirm the process group stopped during shutdown."
+                        )
+                        self._persist()
+
+        for thread in threads:
+            thread.join(_PROCESS_TERM_TIMEOUT + _PROCESS_KILL_TIMEOUT + 2)
+
+        with self._lock:
+            for job_id in job_ids:
+                job = self._jobs.get(job_id)
+                if job and job.get("status") in _ACTIVE_STATUSES:
+                    process = job.get("process")
+                    if process and os.name == "posix":
+                        proc = self._procs.get(job_id)
+                        stopped = (
+                            _terminate_process(proc, trusted=True)
+                            if proc
+                            else self._recover_process(job)
+                        )
+                    elif process:
+                        proc = self._procs.get(job_id)
+                        stopped = bool(proc and _terminate_process(proc, trusted=True))
+                    else:
+                        stopped = (
+                            "process_starting" in job
+                            and not job["process_starting"]
+                        )
+                    if stopped:
+                        self._mark_interrupted(job)
+                    else:
+                        job["status"] = "stopping"
+                        job["recovery_error"] = (
+                            "Could not confirm the process group stopped during shutdown."
+                        )
+            self._persist()
 
     def _persist(self) -> None:
         ordered = sorted(
@@ -146,9 +410,11 @@ class JobManager:
         ip = spec["ip"]
         port = str(spec["port"])
         with self._lock:
+            if self._shutting_down:
+                raise RuntimeError("The web server is shutting down.")
             key = f"{ip}:{port}"
             for job in self._jobs.values():
-                if job["status"] in {"pending", "running"} and f"{job['ip']}:{job['port']}" == key:
+                if job["status"] in _ACTIVE_STATUSES and f"{job['ip']}:{job['port']}" == key:
                     raise DeviceBusyError(dict(job))
             job_id = uuid.uuid4().hex[:12]
             work_dir = config.RUNS_DIR / job_id
@@ -171,13 +437,20 @@ class JobManager:
                 "log_file": str(log_file),
                 "reports": [],
                 "summary": {"total": 0, "passed": 0, "failed": 0},
+                "process_starting": False,
             }
             self._jobs[job_id] = job
             self._persist()
 
         work_dir.mkdir(parents=True, exist_ok=True)
-        thread = threading.Thread(target=self._run, args=(job_id,), daemon=True)
-        thread.start()
+        with self._lock:
+            if self._shutting_down:
+                self._mark_interrupted(job)
+                self._persist()
+                return dict(job)
+            thread = threading.Thread(target=self._run, args=(job_id,), daemon=True)
+            self._threads[job_id] = thread
+            thread.start()
         return dict(job)
 
     def cancel_job(self, job_id: str) -> bool:
@@ -208,6 +481,13 @@ class JobManager:
         job = self.get_job(job_id)
         work_dir = Path(job["work_dir"])
         log_file = Path(job["log_file"])
+        with self._lock:
+            if self._shutting_down:
+                self._shutdown_jobs.add(job_id)
+                self._mark_interrupted(self._jobs[job_id])
+                self._persist()
+                self._shutdown_jobs.discard(job_id)
+                return
         self._update(job_id, status="running", started_at=_now())
 
         counters = {"passed": 0, "failed": 0, "pos": 0, "buf": "",
@@ -218,32 +498,69 @@ class JobManager:
                 rc = self._run_fake(job, work_dir, log_file)
             else:
                 rc = self._run_tdk(job, work_dir, log_file, counters)
+        except _ShutdownRequested:
+            self._update(
+                job_id,
+                status="interrupted",
+                finished_at=_now(),
+                process_starting=False,
+            )
+            with self._lock:
+                self._shutdown_jobs.discard(job_id)
+            return
+        except _ProcessGroupStillRunning as exc:
+            message = str(exc)
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write(f"\n[cerdex-ui] WARNING: {message}\n")
+            self._update(job_id, status="stopping", recovery_error=message)
+            return
         except Exception as exc:  # noqa: BLE001 - surface any failure to the UI
             with log_file.open("a", encoding="utf-8") as fh:
                 fh.write(f"\n[cerdex-ui] ERROR: {exc}\n")
             with self._lock:
                 was_cancelled = job_id in self._cancelled
-                self._procs.pop(job_id, None)
+                was_shutdown = job_id in self._shutdown_jobs
+                process_active = bool(
+                    self._jobs[job_id].get("process")
+                    or self._jobs[job_id].get("process_starting")
+                )
+                if not process_active:
+                    self._procs.pop(job_id, None)
                 self._cancelled.discard(job_id)
+            if process_active:
+                self._update(
+                    job_id,
+                    status="stopping",
+                    recovery_error=str(exc),
+                )
+                return
             found, summary = self._collect_reports(job, work_dir, counters, was_cancelled)
             self._update(
                 job_id,
-                status="cancelled" if was_cancelled else "error",
+                status=(
+                    "interrupted" if was_shutdown else
+                    "cancelled" if was_cancelled else "error"
+                ),
                 finished_at=_now(),
                 return_code=-1,
                 reports=found,
                 summary=summary,
             )
+            with self._lock:
+                self._shutdown_jobs.discard(job_id)
             return
 
         with self._lock:
             was_cancelled = job_id in self._cancelled
+            was_shutdown = job_id in self._shutdown_jobs
             self._procs.pop(job_id, None)
             self._cancelled.discard(job_id)
 
         found, summary = self._collect_reports(job, work_dir, counters, was_cancelled)
 
-        if was_cancelled:
+        if was_shutdown:
+            status = "interrupted"
+        elif was_cancelled:
             # Preserve whatever completed before cancellation; don't call it an error.
             status = "cancelled"
         else:
@@ -258,6 +575,8 @@ class JobManager:
             reports=found,
             summary=summary,
         )
+        with self._lock:
+            self._shutdown_jobs.discard(job_id)
 
     def _scan_counts(self, job_id: str, log_path: Path, pos: int, counters: dict) -> int:
         """Read new log bytes from `pos`, tally PASS/FAIL lines, push live summary."""
@@ -357,14 +676,51 @@ class JobManager:
         popen_kwargs = dict(cwd=str(work_dir), stdout=log_fh, stderr=subprocess.STDOUT)
         if os.name == "posix":
             popen_kwargs["start_new_session"] = True  # own process group for cancel
-        proc = subprocess.Popen(argv, **popen_kwargs)
         with self._lock:
+            if self._shutting_down:
+                raise _ShutdownRequested
+            job = self._jobs[job_id]
+            job["process_starting"] = True
+            self._persist()
+            try:
+                proc = subprocess.Popen(argv, **popen_kwargs)
+            except Exception:
+                job["process_starting"] = False
+                self._persist()
+                raise
             self._procs[job_id] = proc
+            try:
+                identity = _read_process_identity(proc.pid) if os.name == "posix" else None
+            except (OSError, ValueError):
+                identity = None
+            try:
+                boot_id = _read_boot_id() if sys.platform.startswith("linux") else None
+            except OSError:
+                boot_id = None
+            job["process"] = {
+                "pid": proc.pid,
+                "pgid": proc.pid if os.name == "posix" else None,
+                "start_time": identity[1] if identity else None,
+                "boot_id": boot_id,
+            }
+            job["process_starting"] = False
+            self._persist()
         while proc.poll() is None:
             counters["pos"] = self._scan_counts(job_id, log_path, counters["pos"], counters)
             time.sleep(0.5)
         counters["pos"] = self._scan_counts(job_id, log_path, counters["pos"], counters)
-        return proc.returncode
+        return_code = proc.wait()
+        if not _terminate_process(proc, trusted=True):
+            raise _ProcessGroupStillRunning(
+                f"Could not confirm process group {proc.pid} stopped."
+            )
+        with self._lock:
+            self._procs.pop(job_id, None)
+            job = self._jobs[job_id]
+            job.pop("process", None)
+            job["process_starting"] = False
+            self._persist()
+        return return_code
 
     def _build_runs(self, job: dict, prefix: list[str]) -> tuple[list[list[str]], list[str], str | None]:
         """Build the tdk run command(s).
@@ -580,7 +936,7 @@ class JobManager:
             results = []
             passed = failed = 0
             for i, name in enumerate(names, 1):
-                if job["id"] in self._cancelled:
+                if job["id"] in self._cancelled or job["id"] in self._shutdown_jobs:
                     fh.write("\n[cerdex-ui] cancelled — stopping early.\n")
                     fh.flush()
                     break

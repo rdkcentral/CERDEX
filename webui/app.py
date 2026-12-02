@@ -26,6 +26,7 @@ Start it through the CERDEX launcher (see README.md, "Web UI"):
 """
 from __future__ import annotations
 
+import signal
 import uuid
 from pathlib import Path
 
@@ -296,7 +297,18 @@ def report_download():
 
 def main() -> None:
     config.ensure_dirs()
-    app.run(host=config.HOST, port=config.PORT, threaded=True)
+
+    def stop_on_sigterm(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous_sigterm = signal.signal(signal.SIGTERM, stop_on_sigterm)
+    try:
+        try:
+            app.run(host=config.HOST, port=config.PORT, threaded=True)
+        finally:
+            manager.shutdown()
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 if __name__ == "__main__":

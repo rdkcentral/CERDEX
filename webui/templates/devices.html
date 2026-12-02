@@ -56,7 +56,8 @@
       <td>{{ d.conf_name or "—" }}</td>
       <td class="right">
         <form method="post" action="{{ url_for('delete_device', device_id=d.id) }}"
-              onsubmit="return confirm('Remove {{ d.name }}?');">
+              data-device-name="{{ d.name }}"
+              onsubmit="return confirm('Remove ' + this.dataset.deviceName + '?');">
           <button class="btn danger small">Delete</button>
         </form>
       </td>

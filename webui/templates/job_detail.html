@@ -38,6 +38,10 @@
   </div>
 </div>
 
+{% if job.recovery_error %}
+<div class="flash error">{{ job.recovery_error }}</div>
+{% endif %}
+
 <h2>Live log</h2>
 <pre id="log" class="log" data-job="{{ job.id }}">Loading…</pre>
 
