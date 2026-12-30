@@ -1,0 +1,5 @@
+# Runtime data written by the web UI
+data/
+runs/
+__pycache__/
+*.pyc
