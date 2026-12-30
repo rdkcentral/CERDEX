@@ -1,0 +1,13 @@
+#!/bin/bash
+set -e
+
+# Restore the plain packaged tdk (undo the CERDEX launcher divert) before removal.
+case "$1" in
+    remove|purge)
+        if [ -x /opt/cerdex/install.sh ]; then
+            /opt/cerdex/install.sh --uninstall || true
+        fi
+        ;;
+esac
+
+exit 0

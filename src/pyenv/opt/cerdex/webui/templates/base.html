@@ -37,13 +37,12 @@
     <div class="brand">
       <img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="TDK RDK"
            onerror="this.style.display='none'">
-      <span class="brand-title">CERDEX <span>Runner</span></span>
+      <span class="brand-title">CERDEX</span>
     </div>
     <nav>
       <a href="{{ url_for('devices') }}" class="{% block nav_devices %}{% endblock %}">Devices</a>
       <a href="{{ url_for('run_form') }}" class="{% block nav_run %}{% endblock %}">Run</a>
       <a href="{{ url_for('jobs_list') }}" class="{% block nav_jobs %}{% endblock %}">Jobs</a>
-      <a href="{{ url_for('reports_list') }}" class="{% block nav_reports %}{% endblock %}">Reports</a>
     </nav>
     <div class="topbar-right">
       {% if fake_mode %}<div class="demo-badge">DEMO MODE</div>{% endif %}

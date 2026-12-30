@@ -54,11 +54,15 @@ uninstall() {
 install_app() {
     [ -e "$TDK" ] || is_diverted || die "$TDK not found — install tdk.deb first (see README.md)."
 
-    mkdir -p "$APP_DIR/webui"
-    install -m 755 "$SRC_DIR/cerdex.py" "$APP_DIR/cerdex.py"
-    # Copy the web UI but keep any existing job history / runs on reinstall.
-    (cd "$SRC_DIR/webui" && tar --exclude=data --exclude=runs --exclude=__pycache__ -cf - .) \
-        | (cd "$APP_DIR/webui" && tar -xf -)
+    # When run from the .deb (SRC_DIR is APP_DIR) the files are already in place.
+    if [ "$SRC_DIR" != "$APP_DIR" ]; then
+        mkdir -p "$APP_DIR/webui"
+        install -m 755 "$SRC_DIR/cerdex.py" "$APP_DIR/cerdex.py"
+        # Copy the web UI but keep any existing job history / runs on reinstall.
+        (cd "$SRC_DIR/webui" && tar --exclude=data --exclude=runs --exclude=__pycache__ -cf - .) \
+            | (cd "$APP_DIR/webui" && tar -xf -)
+    fi
+    chmod 755 "$APP_DIR/cerdex.py"
 
     if ! is_diverted; then
         dpkg-divert --local --rename --divert "$TDK_REAL" --add "$TDK" >/dev/null

@@ -50,7 +50,6 @@ DEVICES_FILE = DATA_DIR / "devices.json"
 JOBS_FILE = DATA_DIR / "jobs.json"
 
 # Where suites and the module catalogue live. Prefer the installed location,
-# fall back to the copies checked into this repo.
 SUITES_DIR = Path(
     os.environ.get(
         "CERDEX_SUITES_DIR",
@@ -84,6 +83,14 @@ FAKE = _truthy(os.environ.get("CERDEX_UI_FAKE"))
 
 # Installed framework tree used to discover the scripts inside a module.
 SCRIPTS_DIR = Path(os.environ.get("CERDEX_SCRIPTS_DIR", "/opt/tdkv_repo"))
+
+# Device config files offered in the "Add device" dropdown.
+DEVICE_CONFIG_DIR = Path(
+    os.environ.get(
+        "CERDEX_DEVICE_CONFIG_DIR",
+        SCRIPTS_DIR / "framework" / "fileStore" / "tdkvRDKServiceConfig",
+    )
+)
 
 # --- Web server ------------------------------------------------------------
 HOST = os.environ.get("CERDEX_UI_HOST", "0.0.0.0")

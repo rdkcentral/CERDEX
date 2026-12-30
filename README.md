@@ -44,7 +44,7 @@ Install ──► Prepare config files ──► Add a device ──► Run test
 | Change device details | `tdk setup --overwrite` | **Delete** the device and add it again |
 | Run tests | `sudo tdk run` (interactive or with options) | **Run** page → **Start run** |
 | Watch progress | Terminal output | **Jobs** page (live log, pass/fail counters) |
-| View reports | `tdk report` | **Reports** page (view or download) |
+| View reports | `tdk report` | **Download report** button on the **Jobs** list or job page |
 | Several devices | One working directory and terminal per device | Start a run per device; they run in parallel |
 | Closing the session | Stops the run | Closing the browser does **not** stop the run |
 
@@ -59,7 +59,7 @@ Sections 2, 3 and 5 are the same for both. Sections 6–8 have a **From the CLI*
 | Item | Details |
 |------|---------|
 | A Linux machine | Ubuntu 20.04 or later recommended |
-| A `tdk.deb` file | To be updated |
+| The CERDEX Debian package | Build it from `src/pyenv/` as described below, or use a supplied package |
 | A device config file | A device specific `.config` file for your device for certification tests |
 | Module config files | Variable files for the test modules you want to run |
 
@@ -82,19 +82,31 @@ You should see `200` response (for example, `HTTP/2 200` or `HTTP/1.1 200`). If 
 
 ## 3. Installation
 
-### 3.1 Install tdk
+### 3.1 Build and install the Debian package
 
-Install the latest version:
-
-```bash
-sudo dpkg -i tdk.deb
-```
-
-If you need a particular TDK milestone version, set `TDK_VERSION` before installing:
+Open a terminal in the repository root (the directory containing `src/`) and build the package:
 
 ```bash
-sudo TDK_VERSION=M149 dpkg -i tdk.deb
+dpkg-deb --build --root-owner-group src/pyenv pyenv.deb
 ```
+
+This command packages the `src/pyenv/` directory and writes the resulting file as `pyenv.deb` in the current directory. No `sudo` is needed to build it. The file is named `pyenv.deb`; its Debian package name is `tdk`, as set in `src/pyenv/DEBIAN/control`. Only files inside `src/pyenv/` are included.
+
+Install the package with `dpkg`:
+
+```bash
+sudo dpkg -i ./pyenv.deb
+```
+
+To pin the TDK framework version during installation:
+
+```bash
+sudo TDK_VERSION=M149 dpkg -i ./pyenv.deb
+```
+
+`apt` is not needed for a normal install. If `dpkg` reports missing dependencies, run `sudo apt -f install` to resolve them, then retry `sudo dpkg -i ./pyenv.deb`.
+
+The package post-install script downloads version-matched configuration files when available; the files bundled in `src/pyenv/opt/cerdex/` are fallbacks if those downloads fail. The bundled module catalogue is `src/pyenv/opt/cerdex/tdk_modules.json`. To inspect the built package, run `dpkg-deb --info pyenv.deb` or `dpkg-deb --contents pyenv.deb`.
 
 #### What the installer does
 
@@ -132,22 +144,18 @@ If the install fails with dependency errors, run:
 
 ```bash
 sudo apt -f install -y
-sudo dpkg -i tdk.deb
+sudo dpkg -i ./pyenv.deb
 ```
 
-### 3.2 Enable the Web UI
+### 3.2 Web UI launcher
 
-From a clone of this repository, run once after installing (or upgrading) `tdk.deb`:
+The package post-install script runs the bundled launcher installer automatically. This makes `tdk` ask whether to host the Web UI when run interactively. To enable it again manually after reinstalling the package, run:
 
 ```bash
-sudo ./install.sh
+sudo /opt/cerdex/install.sh
 ```
 
-This copies the launcher ([`cerdex.py`](cerdex.py)) and the web UI ([`webui/`](webui/)) to `/opt/cerdex/` and makes `tdk` ask whether to host the web UI (see [section 5](#5-starting-cerdex-cli-or-web-ui)). The original packaged command is moved aside to `/usr/local/bin/tdk.real` with `dpkg-divert`, so later `tdk.deb` upgrades keep updating it. To undo, run `sudo ./install.sh --uninstall`.
-
-> **CLI only?** You can skip this step. Everything in the CLI parts of this guide works with the plain packaged `tdk`.
->
-> **Not installing?** From the repository folder, `sudo ./cerdex.py` behaves exactly like the installed `tdk`.
+The original packaged command is moved aside to `/usr/local/bin/tdk.real` with `dpkg-divert`, so package upgrades keep updating it. To restore the plain CLI without the interactive Web UI question, run `sudo /opt/cerdex/install.sh --uninstall`. See [section 5](#5-starting-cerdex-cli-or-web-ui) for choosing a mode.
 
 ### 3.3 Verify the installation
 
@@ -183,7 +191,7 @@ Your device config file (e.g., `mydevice.config`) must go into the `tdkvRDKServi
 sudo cp mydevice.config /opt/tdkv_repo/framework/fileStore/tdkvRDKServiceConfig/
 ```
 
-When you add the device ([section 6](#6-add-a-device)), you give just this filename without the path — e.g., `mydevice.config` — either at the `tdk setup` prompt or in the web UI's **Device config file** field.
+When you add the device ([section 6](#6-add-a-device)), you give just this filename without the path — e.g., `mydevice.config` — either at the `tdk setup` prompt or by picking it from the web UI's **Device config file** dropdown (which lists the `*.config` files in this folder).
 
 ### Module config files
 
@@ -191,17 +199,19 @@ Depending on which test module you plan to run, copy the relevant variable files
 
 | Module | Required files |
 |--------|---------------|
-| `rdkv_performance` | `BrowserPerformanceVariables.py`, `MediaValidationVariables.py`, `PerformanceTestVariables.py` |
+| `rdkv_performance` | `BrowserPerformanceVariables.py`, `IPChangeDetectionVariables.py`, `PerformanceTestVariables.py` |
 | `rdkv_media` | `MediaValidationVariables.py` |
 | `rdkv_stability` | `StabilityTestVariables.py` |
 | `rdkservices` | No extra files needed |
+
+The module catalogue is `tdk_modules.json`. Each module's `config_files` list contains **required** files, not alternatives: the runner reports an error if any listed file is missing. For the bundled fallback catalogue, `rdkv_performance` requires all three files shown above. The package build includes the staged catalogue at `src/pyenv/opt/cerdex/tdk_modules.json`; the post-install script may replace it with a version-matched catalogue downloaded from the CERDEX repository.
 
 **Example** — setting up for the `rdkv_performance` module:
 
 ```bash
 sudo cp BrowserPerformanceVariables.py /opt/tdkv_repo/framework/fileStore/
-sudo cp MediaValidationVariables.py  /opt/tdkv_repo/framework/fileStore/
-sudo cp PerformanceTestVariables.py    /opt/tdkv_repo/framework/fileStore/
+sudo cp IPChangeDetectionVariables.py /opt/tdkv_repo/framework/fileStore/
+sudo cp PerformanceTestVariables.py  /opt/tdkv_repo/framework/fileStore/
 ```
 
 ### `rdkv_media` — Additional setup
@@ -272,7 +282,7 @@ The question is only asked for a bare `tdk` or `tdk run` in an interactive termi
 | `sudo tdk --cli` | CLI (same as answering **n**) |
 | `sudo tdk --ui` | Web UI (same as answering **y**) |
 | `sudo tdk --ui --ui-port 8085` | Web UI on another port (also `--ui-host`) |
-| `./cerdex.py --ui --demo` | Web UI demo mode from a repo checkout: simulated runs, no tdk needed |
+| `sudo tdk --ui --demo` | Web UI demo mode: simulated runs, no test execution |
 
 ### 5.3 Using the CLI
 
@@ -286,18 +296,13 @@ Nothing needs to be started: answer **n** or run any `tdk` command. Continue wit
 
 **Stop:** press **Ctrl+C** in the terminal running the UI. Closing the browser tab does **not** stop the server.
 
-**Restart:** run the start command again (`sudo tdk --ui`, or `sudo ./cerdex.py --ui` from the repository folder). Devices, job history and reports are kept.
+**Restart:** run the start command again (`sudo tdk --ui`). Devices, job history and reports are kept.
 
 > Runs still in progress when the server stops are marked `interrupted`. Let them finish, or cancel them, before stopping or restarting.
 
 ### 5.5 Web UI dependencies
 
-The UI needs `flask` and `openpyxl`. Both are listed in [`requirements.txt`](requirements.txt) and come pre-installed in the tdk virtualenv (`/opt/TDK_ENV`), which the launcher uses automatically, so you can start it from any directory. On a machine without tdk (for demo mode), install them into a virtualenv first:
-
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-```
+The UI needs `flask` and `openpyxl`, which are included in the tdk virtualenv (`/opt/TDK_ENV`). The launcher uses that environment automatically.
 
 ---
 
@@ -376,14 +381,14 @@ No working directory or `tdk setup` is needed — the UI runs `tdk setup` for yo
 
    | Field | What to enter |
    |-------|---------------|
-   | **Name** | Any label, e.g. `Living room box` |
+   | **Name** | Any label |
    | **IP address** | Device IP, e.g. `192.168.1.100` |
    | **Port** | Defaults to `9998` |
-   | **Device config file** | The config filename, e.g. `mydevice.config` (just the name, not the full path) |
+   | **Device config file** | Pick the config file from the dropdown (lists `*.config` files in `tdkvRDKServiceConfig/`) |
 
 3. Click **Add device**. The device appears in the table below the form.
 
-Add as many devices as you need; each one can be used for runs in parallel. Devices are saved to `webui/data/devices.json` (`/opt/cerdex/webui/data/` once installed) and kept across restarts.
+Add as many devices as you need; each one can be used for runs in parallel. Devices are saved to `/opt/cerdex/webui/data/devices.json` and kept across restarts.
 
 #### Change device details later
 
@@ -610,13 +615,12 @@ tdk report --port 9000
 
 ### 8B. From the Web UI
 
-- **Reports** page — lists every report with its device, target and time. Click **View** to open it as a table in the browser (each row's log can be viewed there), or **Download** to get the `.xlsx`.
-- **Job page** — the **Reports** section lists the reports of that run, with view and download links.
+- **Jobs** page — once a run finishes, a **Download report** button appears next to **Open** in the jobs list and next to **Started** on the job page. It downloads the `.xlsx` report (runs that produce several reports show one numbered button per report).
 
 The files are on disk in the run's own directory, with the same layout as the CLI:
 
 ```
-webui/runs/<job-id>/          (/opt/cerdex/webui/runs/ once installed)
+/opt/cerdex/webui/runs/<job-id>/
 ├── run.log                   ← full output of tdk setup + tdk run
 ├── Logs/<module>/...
 └── CSV_reports/<module>/TDK_ExecutionResult_<id>.xlsx
@@ -628,7 +632,7 @@ webui/runs/<job-id>/          (/opt/cerdex/webui/runs/ once installed)
 
 ### How a run maps to `tdk`
 
-For each run the server creates `webui/runs/<job-id>/` and executes, inside it:
+For each run the server creates `/opt/cerdex/webui/runs/<job-id>/` and executes, inside it:
 
 ```bash
 tdk setup --ip <ip> --port <port> [--conf-name <file>] --overwrite
@@ -638,7 +642,7 @@ tdk run --suite <suite> --assume-yes          # or: --module <name> --all --assu
 * **Subset of a suite:** each selected script is mapped to its module and run with `tdk run --module <m> --script a.py --script b.py --assume-yes`. If a script can't be mapped because the framework tree isn't available, the UI writes a temporary suite file (`_cerdex_tmp_*.xml`) into the suites directory, which must then be writable.
 * **Scripts of a module:** listed from `CERDEX_SCRIPTS_DIR`. A subset runs as `tdk run --module <name> --script A.py --script B.py --assume-yes`.
 * **Live progress:** a verdict is only counted when the log line names a known script, so setup messages don't inflate the counts. The final figures are checked against the Excel report.
-* **Job history** is saved to `webui/data/jobs.json` and survives a restart.
+* **Job history** is saved to `/opt/cerdex/webui/data/jobs.json` and survives a restart.
 
 ### Configuration (environment variables)
 
@@ -650,10 +654,11 @@ tdk run --suite <suite> --assume-yes          # or: --module <name> --all --assu
 | `CERDEX_UI_SUDO` | off | Prefix `tdk` calls with `sudo` |
 | `TDK_BIN` | packaged `tdk` (`/usr/local/bin/tdk.real` once installed) | Path to the `tdk` binary the UI runs |
 | `CERDEX_SCRIPTS_DIR` | `/opt/tdkv_repo` | Framework tree scanned to list a module's scripts |
+| `CERDEX_DEVICE_CONFIG_DIR` | `$CERDEX_SCRIPTS_DIR/framework/fileStore/tdkvRDKServiceConfig` | Folder listed in the **Device config file** dropdown |
 | `CERDEX_SUITES_DIR` | `/opt/tdk-runner/suites`, `/opt/cerdex/suites`, or repo `suites/` | Suite XML files |
-| `CERDEX_MODULES_JSON` | `/opt/tdk-runner/tdk_modules.json`, `/opt/cerdex/tdk_modules.json`, or repo copy | Module catalogue |
-| `CERDEX_UI_DATA` | `<webui>/data` | Devices + job history |
-| `CERDEX_UI_RUNS` | `<webui>/runs` | Per‑run working dirs, logs, reports |
+| `CERDEX_MODULES_JSON` | `/opt/tdk-runner/tdk_modules.json` or `/opt/cerdex/tdk_modules.json` | Module catalogue |
+| `CERDEX_UI_DATA` | `/opt/cerdex/webui/data` | Devices + job history |
+| `CERDEX_UI_RUNS` | `/opt/cerdex/webui/runs` | Per‑run working dirs, logs, reports |
 
 ### Security note
 
@@ -666,7 +671,7 @@ This is an internal operations tool. Suite and module names are validated agains
 To completely remove CERDEX and all its files:
 
 ```bash
-sudo ./install.sh --uninstall   # only if you enabled the Web UI (section 3.2)
+sudo /opt/cerdex/install.sh --uninstall   # only if you enabled the Web UI (section 3.2)
 sudo apt purge -y tdk
 ```
 
@@ -693,10 +698,10 @@ The package may not have installed correctly.
 dpkg -l | grep tdk
 
 # Reinstall
-sudo dpkg -i tdk.deb
+sudo dpkg -i ./pyenv.deb
 ```
 
-If this happens after `apt purge tdk` and a reinstall while the web UI launcher was enabled, run `sudo ./install.sh` to restore it, or `sudo ./install.sh --uninstall` for the plain CLI.
+If this happens after `apt purge tdk` and a reinstall while the web UI launcher was enabled, run `sudo /opt/cerdex/install.sh` to restore it, or `sudo /opt/cerdex/install.sh --uninstall` for the plain CLI.
 
 #### "tdk --version" shows "unknown"
 
@@ -707,7 +712,7 @@ The test framework was not cloned properly during install.
 ls /opt/tdkv_repo
 
 # Fix: reinstall
-sudo dpkg -i tdk.deb
+sudo dpkg -i ./pyenv.deb
 ```
 
 #### "Setup not completed" when running `tdk run`
@@ -757,14 +762,14 @@ curl -I https://github.com
 If you know which version you need, pin it explicitly:
 
 ```bash
-sudo TDK_VERSION=M149 dpkg -i tdk.deb
+sudo TDK_VERSION=M149 dpkg -i ./pyenv.deb
 ```
 
 #### Install fails: dependency errors
 
 ```bash
 sudo apt -f install -y
-sudo dpkg -i tdk.deb
+sudo dpkg -i ./pyenv.deb
 ```
 
 #### pip install fails during postinst
@@ -778,7 +783,7 @@ Manually install the Python dependencies:
 If that does not work, purge and reinstall:
 
 ```bash
-sudo dpkg --purge tdk && sudo dpkg -i tdk.deb
+sudo dpkg --purge tdk && sudo dpkg -i ./pyenv.deb
 ```
 
 #### Report viewer does not open
@@ -801,8 +806,8 @@ tdk report --port 9000
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| `tdk` doesn't ask about the web UI | Run `sudo ./install.sh` (again after removing and reinstalling `tdk.deb`). Commands with arguments and non-interactive shells never ask. |
-| `the web UI needs flask and openpyxl` | Install tdk (its virtualenv has them) or run `pip install -r requirements.txt`. |
+| `tdk` doesn't ask about the web UI | Run `sudo /opt/cerdex/install.sh` (again after reinstalling `pyenv.deb`). Commands with arguments and non-interactive shells never ask. |
+| `the web UI needs flask and openpyxl` | Install tdk; its virtualenv includes them. |
 | Port already in use | `sudo tdk --ui --ui-port 8085` |
 | Run fails at `tdk setup` | Check the device's **Device config file** name and that the file is in `/opt/tdkv_repo/framework/fileStore/tdkvRDKServiceConfig/` ([section 4](#device-config-file)). |
 | Run fails with "Missing: …Variables.py" | Copy the module config files ([section 4](#module-config-files)). |
@@ -818,9 +823,9 @@ tdk report --port 9000
 ### Install
 
 ```bash
-sudo dpkg -i tdk.deb
-sudo TDK_VERSION=M149 dpkg -i tdk.deb     # specific version
-sudo ./install.sh                         # enable the web UI (from this repo)
+sudo dpkg -i ./pyenv.deb
+sudo TDK_VERSION=M149 dpkg -i ./pyenv.deb # specific version
+sudo /opt/cerdex/install.sh                # enable the web UI
 tdk --version
 ```
 
@@ -858,6 +863,6 @@ sudo tdk --ui --ui-port 8085  # different port
 ### Uninstall
 
 ```bash
-sudo ./install.sh --uninstall
+sudo /opt/cerdex/install.sh --uninstall
 sudo apt purge -y tdk
 ```
